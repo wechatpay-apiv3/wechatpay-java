@@ -153,7 +153,15 @@ public final class OkHttpClientAdapter extends AbstractHttpClient {
     try {
       Response okHttpResponse = okHttpClient.newCall(okHttpRequest).execute();
       if (isInvalidHttpCode(okHttpResponse.code())) {
-        throw new ServiceException(httpRequest, okHttpResponse.code(), "");
+        String responseBody = "";
+        try (Response ignored = okHttpResponse) {
+          if (okHttpResponse.body() != null) {
+            responseBody = okHttpResponse.body().string();
+          }
+        } catch (IOException e) {
+          // 读取错误响应体失败时仍按空响应体抛出，至少保留 HTTP 状态码
+        }
+        throw new ServiceException(httpRequest, okHttpResponse.code(), responseBody);
       }
       InputStream responseBodyStream = null;
       if (okHttpResponse.body() != null) {

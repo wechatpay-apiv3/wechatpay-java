@@ -243,11 +243,15 @@ public interface HttpClientTest {
     HttpUrl requestUrl = server.url(testUrl);
     server.enqueue(
         new MockResponse()
-            .setBody(testResponseBody)
+            .setBody("{\"code\":\"INVALID_REQUEST\",\"message\":\"test message\"}")
             .setResponseCode(responseCode)
             .setHeader("Test-Header", "HeaderValue")
             .setHeader("Content-Type", "application/json; charset=utf-8"));
     String url = requestUrl.toString();
-    assertThrows(ServiceException.class, () -> client.download(url));
+    ServiceException thrown = assertThrows(ServiceException.class, () -> client.download(url));
+    assertEquals(responseCode, thrown.getHttpStatusCode());
+    assertEquals("INVALID_REQUEST", thrown.getErrorCode());
+    assertEquals("test message", thrown.getErrorMessage());
+    server.shutdown();
   }
 }

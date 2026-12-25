@@ -166,8 +166,16 @@ public class ApacheHttpClientAdapter extends AbstractHttpClient {
       CloseableHttpResponse apacheHttpResponse =
           apacheHttpClient.execute(buildApacheHttpRequest(httpRequest));
       if (isInvalidHttpCode(apacheHttpResponse.getStatusLine().getStatusCode())) {
+        String responseBody = "";
+        try (CloseableHttpResponse ignored = apacheHttpResponse) {
+          if (apacheHttpResponse.getEntity() != null) {
+            responseBody = EntityUtils.toString(apacheHttpResponse.getEntity());
+          }
+        } catch (IOException e) {
+          // 读取错误响应体失败时仍按空响应体抛出，至少保留 HTTP 状态码
+        }
         throw new ServiceException(
-            httpRequest, apacheHttpResponse.getStatusLine().getStatusCode(), "");
+            httpRequest, apacheHttpResponse.getStatusLine().getStatusCode(), responseBody);
       }
       InputStream responseBodyStream = null;
       if (apacheHttpResponse.getEntity() != null) {

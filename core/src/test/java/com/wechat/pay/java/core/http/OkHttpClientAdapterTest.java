@@ -12,6 +12,7 @@ import static java.net.HttpURLConnection.HTTP_OK;
 
 import com.wechat.pay.java.core.auth.Credential;
 import com.wechat.pay.java.core.auth.Validator;
+import com.wechat.pay.java.core.exception.ServiceException;
 import com.wechat.pay.java.core.http.okhttp.OkHttpClientAdapter;
 import com.wechat.pay.java.core.model.TestServiceResponse;
 import com.wechat.pay.java.core.util.IOUtil;
@@ -21,6 +22,7 @@ import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.GZIPOutputStream;
 import okhttp3.Headers;
 import okhttp3.MediaType;
@@ -33,6 +35,7 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okhttp3.internal.http.RealResponseBody;
 import okio.Buffer;
+import okio.BufferedSource;
 import okio.GzipSource;
 import okio.Okio;
 import org.junit.Assert;
@@ -1473,5 +1476,87 @@ public class OkHttpClientAdapterTest {
       Assert.assertNotNull(getResponse.getBody());
       Assert.assertEquals(RESPONSE_JSON, ((JsonResponseBody) getResponse.getBody()).getBody());
     }
+  }
+
+  @Test
+  public void testDownloadInvalidHttpCodeClosesResponse() {
+    String errorBody = "{\"code\":\"INVALID_REQUEST\",\"message\":\"test message\"}";
+    AtomicBoolean responseBodyClosed = new AtomicBoolean(false);
+    OkHttpClient.Builder okHttpClientBuilder =
+        new Builder()
+            .addInterceptor(
+                chain ->
+                    new Response.Builder()
+                        .request(chain.request())
+                        .code(400)
+                        .message("bad request")
+                        .protocol(Protocol.HTTP_1_1)
+                        .body(
+                            new ResponseBody() {
+                              @Override
+                              public MediaType contentType() {
+                                return MediaType.parse("application/json; charset=utf-8");
+                              }
+
+                              @Override
+                              public long contentLength() {
+                                return errorBody.getBytes().length;
+                              }
+
+                              @Override
+                              public BufferedSource source() {
+                                return new Buffer().writeUtf8(errorBody);
+                              }
+
+                              @Override
+                              public void close() {
+                                responseBodyClosed.set(true);
+                                super.close();
+                              }
+                            })
+                        .build());
+    Credential credential =
+        new Credential() {
+          @Override
+          public String getSchema() {
+            return "fake-schema";
+          }
+
+          @Override
+          public String getMerchantId() {
+            return MERCHANT_ID;
+          }
+
+          @Override
+          public String getAuthorization(URI uri, String httpMethod, String signBody) {
+            return FAKE_AUTHORIZATION;
+          }
+        };
+    Validator validator =
+        new Validator() {
+          @Override
+          public <T> boolean validate(HttpHeaders responseHeaders, String body) {
+            return true;
+          }
+
+          @Override
+          public <T> String getSerialNumber() {
+            return "";
+          }
+        };
+    HttpClient client =
+        new DefaultHttpClientBuilder()
+            .credential(credential)
+            .validator(validator)
+            .okHttpClient(okHttpClientBuilder.build())
+            .build();
+
+    ServiceException thrown =
+        Assert.assertThrows(ServiceException.class, () -> client.download(URL));
+
+    Assert.assertTrue(responseBodyClosed.get());
+    Assert.assertEquals(400, thrown.getHttpStatusCode());
+    Assert.assertEquals("INVALID_REQUEST", thrown.getErrorCode());
+    Assert.assertEquals("test message", thrown.getErrorMessage());
   }
 }
